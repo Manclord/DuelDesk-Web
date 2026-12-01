@@ -6,17 +6,26 @@ import {
   scegliCartella, dimenticaCartella,
 } from './cartella.js';
 import {
+  googleConfigurato, tokenValido, accedi, esci, SorgenteDrive, svuotaImmagini,
+} from './google.js';
+import {
   nomeLingua, rigaCodice, righeScheda, etichettaLotto, formatoData, plurale, isOverFrame,
 } from './formato.js';
 
 const app = document.getElementById('app');
 
 const stato = {
-  metodo: null,        // "cartella" | "elenco" | null
+  metodo: null,        // cartella sul computer: "cartella" | "elenco" | null
+  google: false,       // accesso con Google disponibile (ID client configurato)
   archivio: null,
   selezione: null,     // chiave della stampa aperta
   errore: null,
+  handle: null,        // cartella ricordata (Chrome, Edge)
 };
+
+const CHIAVE_FONTE = 'dueldesk-fonte'; // ultima fonte usata: "google" | "cartella"
+function ricordaFonte(f) { try { localStorage.setItem(CHIAVE_FONTE, f); } catch { /* facoltativo */ } }
+function fonteRicordata() { try { return localStorage.getItem(CHIAVE_FONTE); } catch { return null; } }
 
 // --- Utilità DOM (sempre textContent: i dati non diventano mai HTML) -------
 
@@ -47,20 +56,24 @@ const espansa = () => matchMedia('(min-width: 840px)').matches;
 // --- Avvio ------------------------------------------------------------------
 
 async function avvia() {
+  stato.google = googleConfigurato();
   stato.metodo = metodoDisponibile();
-  if (!stato.metodo) return mostraTelefono();
+  if (!stato.google && !stato.metodo) return mostraTelefono();
 
-  if (stato.metodo === 'cartella') {
-    const handle = await cartellaRicordata();
-    if (handle && await permessoGiaConcesso(handle)) return apri(new SorgenteCartella(handle));
-    return mostraInizio(handle);
+  if (stato.metodo === 'cartella') stato.handle = await cartellaRicordata();
+
+  // Riapre da sé l'ultima fonte, se non serve un clic.
+  const fonte = fonteRicordata();
+  if (stato.google && fonte !== 'cartella' && tokenValido()) return apriDrive();
+  if (fonte !== 'google' && stato.handle && await permessoGiaConcesso(stato.handle)) {
+    return apri(new SorgenteCartella(stato.handle));
   }
-  mostraInizio(null);
+  mostraInizio();
 }
 
-/** Apre una sorgente (cartella scelta, cartella ricordata o, nelle prove, un'altra sorgente). */
+/** Apre una sorgente (Google Drive, cartella scelta o ricordata, o nelle prove un'altra sorgente). */
 export async function apri(sorgente) {
-  mostraCaricamento();
+  mostraCaricamento(sorgente instanceof SorgenteDrive ? 'Lettura da Google Drive…' : 'Lettura dell\'archivio…');
   try {
     const nuovo = await leggiArchivio(sorgente);
     stato.archivio?.chiudi();
@@ -71,24 +84,80 @@ export async function apri(sorgente) {
   } catch (e) {
     console.error(e);
     stato.errore = e.message || String(e);
-    mostraInizio(sorgente instanceof SorgenteCartella ? sorgente.handle : null);
+    mostraInizio();
   }
+}
+
+async function apriDrive() {
+  mostraCaricamento('Ricerca della cartella su Google Drive…');
+  try {
+    const s = await SorgenteDrive.apri();
+    ricordaFonte('google');
+    await apri(s);
+  } catch (e) {
+    console.error(e);
+    stato.errore = e.message || String(e);
+    mostraInizio();
+  }
+}
+
+/** Clic su «Accedi con Google»: finestrella di Google, poi lettura. */
+async function accediGoogle() {
+  try {
+    if (!tokenValido()) await accedi();
+    await apriDrive();
+  } catch (e) {
+    stato.errore = e.message || String(e);
+    mostraInizio();
+  }
+}
+
+async function esciGoogle() {
+  await esci();
+  await svuotaImmagini();
+  try { localStorage.removeItem(CHIAVE_FONTE); } catch { /* facoltativo */ }
+  stato.archivio?.chiudi();
+  stato.archivio = null;
+  stato.selezione = null;
+  stato.errore = null;
+  mostraInizio();
+}
+
+/** «Aggiorna»: rilegge i file dalla stessa fonte. */
+async function aggiorna() {
+  const s = stato.archivio?.sorgente;
+  if (s instanceof SorgenteDrive) {
+    try { if (!tokenValido()) await accedi(); } catch (e) { stato.errore = e.message; return mostraInizio(); }
+    return apri(s.rinnova());
+  }
+  if (stato.metodo === 'elenco') return scegli();
+  return apri(s);
 }
 
 async function scegli() {
   try {
     const s = await scegliCartella(stato.metodo);
-    if (s) await apri(s);
+    if (s) {
+      ricordaFonte('cartella');
+      if (s instanceof SorgenteCartella) stato.handle = s.handle;
+      await apri(s);
+    }
   } catch (e) {
     stato.errore = e.message || String(e);
-    mostraInizio(null);
+    mostraInizio();
   }
 }
 
 async function riapri(handle) {
-  if (await chiediPermesso(handle)) return apri(new SorgenteCartella(handle));
+  if (await chiediPermesso(handle)) { ricordaFonte('cartella'); return apri(new SorgenteCartella(handle)); }
   stato.errore = 'Permesso di lettura non concesso. Riprova o scegli di nuovo la cartella.';
-  mostraInizio(handle);
+  mostraInizio();
+}
+
+async function altraCartella() {
+  await dimenticaCartella();
+  stato.handle = null;
+  scegli();
 }
 
 // --- Schermate di servizio --------------------------------------------------
@@ -107,36 +176,53 @@ function mostraTelefono() {
   ));
 }
 
-function mostraCaricamento() {
+function mostraCaricamento(testo) {
   app.replaceChildren(el('main', { class: 'schermata-centrale' },
     el('div', { class: 'indicatore', role: 'progressbar', 'aria-label': 'Caricamento' }),
-    el('p', { class: 'body-large testo-variante' }, 'Lettura dell\'archivio…'),
+    el('p', { class: 'body-large testo-variante' }, testo),
   ));
 }
 
-function mostraInizio(handleRicordato) {
-  const azioni = [];
-  if (handleRicordato) {
-    azioni.push(el('button', { class: 'filled-button', type: 'button', onclick: () => riapri(handleRicordato) },
-      icona('folder_open'), `Riapri «${handleRicordato.name}»`));
-    azioni.push(el('button', { class: 'text-button', type: 'button', onclick: async () => { await dimenticaCartella(); scegli(); } },
-      'Scegli un\'altra cartella'));
-  } else {
-    azioni.push(el('button', { class: 'filled-button', type: 'button', onclick: scegli },
-      icona('folder_open'), 'Scegli la cartella'));
+function mostraInizio() {
+  const principali = [];
+  const secondarie = [];
+
+  if (stato.google) {
+    principali.push(el('button', { class: 'filled-button', type: 'button', onclick: accediGoogle },
+      icona('login'), 'Accedi con Google'));
   }
+  if (stato.metodo) {
+    const tipo = stato.google ? 'text-button' : 'filled-button';
+    const lista = stato.google ? secondarie : principali;
+    if (stato.handle) {
+      lista.push(el('button', { class: tipo, type: 'button', onclick: () => riapri(stato.handle) },
+        icona('folder_open'), `Riapri «${stato.handle.name}» dal computer`));
+      lista.push(el('button', { class: 'text-button', type: 'button', onclick: altraCartella }, 'Scegli un\'altra cartella'));
+    } else {
+      lista.push(el('button', { class: tipo, type: 'button', onclick: scegli },
+        icona('folder_open'), stato.google ? 'Usa una cartella sul computer' : 'Scegli la cartella'));
+    }
+  }
+
+  const intro = stato.google
+    ? ['Consulta la tua collezione Yu-Gi-Oh! in sola lettura. Accedi con Google: la pagina legge la cartella ',
+       el('strong', {}, 'Yu-Gi-Oh_TCG'), ' direttamente dal tuo Drive.']
+    : ['Consulta la tua collezione Yu-Gi-Oh! in sola lettura. Scegli la cartella ',
+       el('strong', {}, 'Yu-Gi-Oh_TCG'), ' di Google Drive (Il mio Drive › Collezionismo › Yu-Gi-Oh_TCG).'];
+
+  const nota = stato.google
+    ? 'Solo lettura: la pagina non modifica nulla su Drive e i dati non passano da altri server, solo fra Google e il tuo browser.'
+    : 'I file restano sul tuo computer: la pagina li legge e basta, senza inviarli da nessuna parte.';
 
   app.replaceChildren(el('main', { class: 'schermata-centrale' },
     logo(),
     el('h1', { class: 'display-small' }, 'DuelDesk Web'),
-    el('p', { class: 'body-large testo-variante' },
-      'Consulta la tua collezione Yu-Gi-Oh! in sola lettura. Scegli la cartella ',
-      el('strong', {}, 'Yu-Gi-Oh_TCG'), ' di Google Drive (Il mio Drive › Collezionismo › Yu-Gi-Oh_TCG).'),
+    el('p', { class: 'body-large testo-variante' }, intro),
     stato.errore && el('div', { class: 'banner-errore', role: 'alert' }, icona('error'), el('span', {}, stato.errore)),
-    el('div', { class: 'azioni' }, azioni),
-    el('p', { class: 'body-small testo-variante nota' },
-      icona('lock'), 'I file restano sul tuo computer: la pagina li legge e basta, senza inviarli da nessuna parte.',
-      stato.metodo === 'elenco' ? ' In questo browser la cartella va scelta a ogni apertura (con Chrome o Edge viene ricordata).' : ''),
+    el('div', { class: 'azioni' }, principali),
+    secondarie.length ? el('div', { class: 'azioni secondarie' }, secondarie) : null,
+    el('p', { class: 'body-small testo-variante nota' }, icona('lock'), nota,
+      !stato.google && stato.metodo === 'elenco' ? ' In questo browser la cartella va scelta a ogni apertura (con Chrome o Edge viene ricordata).' : ''),
   ));
 }
 
@@ -147,6 +233,7 @@ let osservatore = null;
 function mostraCollezione() {
   const a = stato.archivio;
   const t = a.totali;
+  const daDrive = a.sorgente instanceof SorgenteDrive;
 
   const barra = el('header', { class: 'top-app-bar' },
     el('img', { class: 'logo-piccolo', src: 'img/icona-32.png', alt: '', width: 32, height: 32 }),
@@ -156,13 +243,13 @@ function mostraCollezione() {
         a.aggiornato ? `Archivio aggiornato il ${formatoData.conOra(a.aggiornato)}` : 'Archivio')),
     el('div', { class: 'azioni-barra' },
       // Con <input webkitdirectory> i file sono un'istantanea: per rileggerli va scelta di nuovo la cartella.
-      stato.metodo === 'elenco'
-        ? pulsanteIcona('refresh', 'Aggiorna (scegli di nuovo la cartella)', scegli)
-        : pulsanteIcona('refresh', 'Aggiorna (rilegge i file)', () => apri(a.sorgente)),
+      pulsanteIcona('refresh', !daDrive && stato.metodo === 'elenco'
+        ? 'Aggiorna (scegli di nuovo la cartella)' : 'Aggiorna (rilegge i file)', aggiorna),
       pulsanteTema(),
-      stato.metodo === 'cartella'
-        ? pulsanteIcona('folder_open', 'Scegli un\'altra cartella', async () => { await dimenticaCartella(); scegli(); })
-        : pulsanteIcona('folder_open', 'Scegli di nuovo la cartella', scegli)),
+      daDrive
+        ? pulsanteIcona('logout', 'Esci da Google', esciGoogle)
+        : pulsanteIcona('folder_open', stato.metodo === 'cartella' ? 'Scegli un\'altra cartella' : 'Scegli di nuovo la cartella',
+          stato.metodo === 'cartella' ? altraCartella : scegli)),
   );
 
   const riepilogo = el('div', { class: 'riepilogo' },

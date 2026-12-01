@@ -99,6 +99,7 @@ img { display: block; max-width: 100%; }
 }
 .logo { border-radius: 22px; margin-bottom: 8px; }
 .azioni { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; }
+.azioni.secondarie { margin-top: -8px; }
 .nota { display: inline-flex; gap: 6px; align-items: flex-start; text-align: left; max-width: 440px; }
 .nota .icona { font-size: 16px; flex: none; }
 .banner-errore {
