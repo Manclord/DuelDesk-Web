@@ -8,3 +8,7 @@ Versione web di DuelDesk, **solo consultazione**, per sfogliare la propria colle
 - Design Material 3.
 
 Stato: in preparazione.
+
+## Pubblicare una nuova versione
+
+Prima di ogni commit da pubblicare: `bash versione.sh`. Aggiorna il numero di versione in `index.html` (CSS e moduli JS con `?v=…`), così il browser non usa file vecchi dalla cache di GitHub Pages (10 minuti).

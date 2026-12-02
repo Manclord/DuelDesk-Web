@@ -13,13 +13,29 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400..700&family=Roboto+Mono:wght@400;500&family=Noto+Sans+JP:wght@400;500;700&display=swap">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&display=block">
-  <link rel="stylesheet" href="css/tokens.css">
-  <link rel="stylesheet" href="css/app.css">
+  <!-- VERSIONE:INIZIO (generato da versione.sh: non modificare a mano) -->
+  <meta name="dueldesk-versione" content="202612020218">
+  <link rel="stylesheet" href="css/tokens.css?v=202612020218">
+  <link rel="stylesheet" href="css/app.css?v=202612020218">
+  <script type="importmap">
+  {
+    "imports": {
+      "./js/archivio.js": "./js/archivio.js?v=202612020218",
+      "./js/cartella.js": "./js/cartella.js?v=202612020218",
+      "./js/config.js": "./js/config.js?v=202612020218",
+      "./js/filtri.js": "./js/filtri.js?v=202612020218",
+      "./js/formato.js": "./js/formato.js?v=202612020218",
+      "./js/google.js": "./js/google.js?v=202612020218",
+      "./js/main.js": "./js/main.js?v=202612020218"
+    }
+  }
+  </script>
+  <script type="module" src="js/main.js?v=202612020218"></script>
+  <!-- VERSIONE:FINE -->
   <script>
     // Tema scelto (Sistema / Chiaro / Scuro), applicato prima del disegno per evitare lampi.
     try { const t = localStorage.getItem('dueldesk-tema'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
   </script>
-  <script type="module" src="js/main.js"></script>
 </head>
 <body>
   <div id="app" aria-live="polite"></div>

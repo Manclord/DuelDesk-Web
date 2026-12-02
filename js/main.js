@@ -14,6 +14,7 @@ import {
 import { FILTRI, ORDINAMENTI, valoriFiltro, filtra, filtriAttivi, edizioneBreve } from './filtri.js';
 
 const app = document.getElementById('app');
+const VERSIONE = document.querySelector('meta[name="dueldesk-versione"]')?.content ?? '';
 
 const stato = {
   metodo: null,        // cartella sul computer: "cartella" | "elenco" | null
@@ -224,6 +225,7 @@ function mostraInizio() {
     secondarie.length ? el('div', { class: 'azioni secondarie' }, secondarie) : null,
     el('p', { class: 'body-small testo-variante nota' }, icona('lock'), nota,
       !stato.google && stato.metodo === 'elenco' ? ' In questo browser la cartella va scelta a ogni apertura (con Chrome o Edge viene ricordata).' : ''),
+    VERSIONE ? el('p', { class: 'body-small testo-variante versione' }, `Versione ${VERSIONE}`) : null,
   ));
 }
 
@@ -246,7 +248,7 @@ function mostraCollezione() {
   const barra = el('header', { class: 'top-app-bar' },
     el('img', { class: 'logo-piccolo', src: 'img/icona-32.png', alt: '', width: 32, height: 32 }),
     el('div', { class: 'titoli' },
-      el('h1', { class: 'title-large' }, 'DuelDesk'),
+      el('h1', { class: 'title-large', title: VERSIONE ? `DuelDesk Web, versione ${VERSIONE}` : null }, 'DuelDesk'),
       el('p', { class: 'body-small testo-variante' },
         a.aggiornato ? `Archivio aggiornato il ${formatoData.conOra(a.aggiornato)}` : 'Archivio')),
     el('div', { class: 'azioni-barra' },
