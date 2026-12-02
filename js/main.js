@@ -11,6 +11,7 @@ import {
 import {
   nomeLingua, rigaCodice, righeScheda, etichettaLotto, formatoData, plurale, isOverFrame,
 } from './formato.js';
+import { FILTRI, ORDINAMENTI, valoriFiltro, filtra, filtriAttivi, edizioneBreve } from './filtri.js';
 
 const app = document.getElementById('app');
 
@@ -230,6 +231,13 @@ function mostraInizio() {
 
 let osservatore = null;
 
+const CHIAVE_VISTA = 'dueldesk-vista';
+function layoutRicordato() {
+  try { const v = localStorage.getItem(CHIAVE_VISTA); return v === 'elenco' || v === 'griglia' ? v : 'griglia'; } catch { return 'griglia'; }
+}
+
+stato.vista = { testo: '', filtri: {}, ordine: 'codice', inverso: false, layout: layoutRicordato() };
+
 function mostraCollezione() {
   const a = stato.archivio;
   const t = a.totali;
@@ -263,33 +271,197 @@ function mostraCollezione() {
       el('span', {}, 'Archivio di una versione più recente di DuelDesk: alcuni dati potrebbero non comparire. Ricarica la pagina per avere l\'ultima versione.'))
     : null;
 
-  const stampe = [...a.stampe].sort((x, y) => x.code.localeCompare(y.code) || x.rarity.localeCompare(y.rarity));
-  const griglia = el('ul', { class: 'griglia', 'aria-label': 'Carte della collezione' },
-    stampe.map((p) => el('li', {}, tessera(p))));
-
-  const contenuto = el('section', { class: 'pannello-elenco' }, riepilogo, avvisi, griglia);
+  const contenuto = el('section', { class: 'pannello-elenco', id: 'pannello-elenco' },
+    riepilogo, avvisi, barraStrumenti(),
+    el('div', { class: 'riga-pillole', id: 'pillole' }),
+    el('div', { id: 'risultati' }));
   const dettaglio = el('aside', { class: 'pannello-dettaglio', id: 'dettaglio', 'aria-label': 'Scheda della carta' });
 
   app.replaceChildren(el('div', { class: 'layout' }, barra, el('main', { class: 'corpo' }, contenuto, dettaglio)));
 
+  disegnaRisultati();
+  disegnaDettaglio();
+}
+
+// --- Barra degli strumenti: ricerca, filtri, ordinamento, vista ---------------
+
+let attesaRicerca = 0;
+
+function barraStrumenti() {
+  const v = stato.vista;
+
+  const campo = el('input', {
+    type: 'search', class: 'campo-ricerca', placeholder: 'Cerca nome, codice, rarità, testo, note…',
+    'aria-label': 'Cerca nella collezione', value: v.testo, autocomplete: 'off', spellcheck: 'false',
+  });
+  const cancella = el('button', {
+    class: 'icon-button piccolo', type: 'button', title: 'Cancella la ricerca', 'aria-label': 'Cancella la ricerca',
+    hidden: !v.testo,
+    onclick: () => { campo.value = ''; v.testo = ''; cancella.hidden = true; campo.focus(); disegnaRisultati(); },
+  }, icona('close'));
+  campo.addEventListener('input', () => {
+    cancella.hidden = !campo.value;
+    clearTimeout(attesaRicerca);
+    attesaRicerca = setTimeout(() => { v.testo = campo.value; disegnaRisultati(); }, 120);
+  });
+  campo.addEventListener('keydown', (e) => { if (e.key === 'Escape' && campo.value) { e.stopPropagation(); cancella.click(); } });
+
+  const ricerca = el('label', { class: 'search-bar' }, icona('search'), campo, cancella);
+
+  const filtri = el('button', { class: 'tonal-button', type: 'button', id: 'pulsante-filtri', onclick: apriFiltri },
+    icona('filter_list'), el('span', { class: 'testo-filtri' }, 'Filtri'));
+
+  const menuOrdina = el('div', { class: 'menu', id: 'menu-ordina', popover: 'auto', role: 'menu' });
+  const ordina = el('button', {
+    class: 'tonal-button', type: 'button', popovertarget: 'menu-ordina', 'aria-haspopup': 'menu', id: 'pulsante-ordina',
+  }, icona('sort'), el('span', {}, 'Ordina'));
+  menuOrdina.addEventListener('beforetoggle', (e) => {
+    if (e.newState !== 'open') return;
+    disegnaMenuOrdina(menuOrdina);
+    const r = ordina.getBoundingClientRect();
+    menuOrdina.style.top = `${r.bottom + 4}px`;
+    menuOrdina.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 240))}px`;
+  });
+
+  const segmenti = el('div', { class: 'segmented', role: 'group', 'aria-label': 'Vista' },
+    ['elenco', 'griglia'].map((id) => el('button', {
+      type: 'button', class: 'segmento', dataset: { layout: id },
+      'aria-pressed': String(v.layout === id), title: id === 'elenco' ? 'Elenco' : 'Griglia di immagini',
+      onclick: () => cambiaLayout(id),
+    }, icona(v.layout === id ? 'check' : id === 'elenco' ? 'view_list' : 'grid_view'),
+    el('span', { class: 'etichetta-segmento' }, id === 'elenco' ? 'Elenco' : 'Griglia'))));
+
+  return el('div', { class: 'barra-strumenti' }, ricerca,
+    el('div', { class: 'gruppo-strumenti' }, filtri, ordina, menuOrdina, segmenti));
+}
+
+function cambiaLayout(id) {
+  stato.vista.layout = id;
+  try { localStorage.setItem(CHIAVE_VISTA, id); } catch { /* facoltativo */ }
+  for (const b of app.querySelectorAll('.segmento')) {
+    const on = b.dataset.layout === id;
+    b.setAttribute('aria-pressed', String(on));
+    b.querySelector('.icona').textContent = on ? 'check' : b.dataset.layout === 'elenco' ? 'view_list' : 'grid_view';
+  }
+  disegnaRisultati();
+  app.querySelector('.voce-collezione[aria-current="true"]')?.scrollIntoView({ block: 'center' });
+}
+
+function disegnaMenuOrdina(menu) {
+  const v = stato.vista;
+  menu.replaceChildren(...ORDINAMENTI.map((o) => el('button', {
+    type: 'button', class: 'voce-menu', role: 'menuitemradio', 'aria-checked': String(v.ordine === o.id),
+    onclick: () => { v.ordine = o.id; v.inverso = false; menu.hidePopover(); disegnaRisultati(); },
+  }, icona(v.ordine === o.id ? 'check' : ''), o.etichetta)));
+}
+
+function impostaOrdine(id) {
+  const v = stato.vista;
+  if (v.ordine === id) v.inverso = !v.inverso;
+  else { v.ordine = id; v.inverso = false; }
+  disegnaRisultati();
+}
+
+// --- Finestra dei filtri ---------------------------------------------------------
+
+function apriFiltri() {
+  const a = stato.archivio;
+  const v = stato.vista;
+  const campi = FILTRI.map((f) => {
+    const valori = valoriFiltro(f, a);
+    const sel = el('select', {
+      class: 'select', id: `filtro-${f.id}`, disabled: valori.length === 0,
+      onchange: (e) => {
+        const i = e.target.selectedIndex;
+        if (i <= 0) delete v.filtri[f.id]; else v.filtri[f.id] = valori[i - 1];
+        disegnaRisultati();
+      },
+    },
+    el('option', { value: '' }, f.tutti),
+    valori.map((x) => el('option', { value: String(x), selected: v.filtri[f.id] === x }, f.nome(x, a) || '—')));
+    return el('div', { class: 'campo' }, el('label', { class: 'label-large', for: `filtro-${f.id}` }, f.etichetta), sel);
+  });
+
+  const dialogo = el('dialog', { class: 'dialogo', 'aria-labelledby': 'titolo-filtri' },
+    el('form', { method: 'dialog', class: 'contenuto-dialogo' },
+      el('h2', { class: 'headline-small', id: 'titolo-filtri' }, 'Filtri'),
+      el('p', { class: 'body-medium testo-variante' }, 'Solo i valori presenti nella collezione. Attributi e tipi valgono per tutte le lingue (es. DARK = OSCURITÀ = 闇).'),
+      el('div', { class: 'griglia-campi' }, campi),
+      el('div', { class: 'azioni-dialogo' },
+        el('button', {
+          class: 'text-button', type: 'button',
+          onclick: () => { v.filtri = {}; for (const s of dialogo.querySelectorAll('select')) s.selectedIndex = 0; disegnaRisultati(); },
+        }, 'Azzera filtri'),
+        el('button', { class: 'filled-button', type: 'submit' }, 'Fatto'))));
+  dialogo.addEventListener('close', () => { dialogo.remove(); document.getElementById('pulsante-filtri')?.focus(); });
+  dialogo.addEventListener('click', (e) => { if (e.target === dialogo) dialogo.close(); });
+  document.body.append(dialogo);
+  dialogo.showModal();
+}
+
+// --- Risultati: pillole, elenco o griglia ------------------------------------------
+
+function disegnaRisultati() {
+  const a = stato.archivio;
+  const v = stato.vista;
+  const box = document.getElementById('risultati');
+  if (!box) return;
+  const elenco = filtra(a, v);
+  const pillole = filtriAttivi(a, v);
+
+  // Pulsante Filtri con il numero dei filtri attivi
+  const pf = document.getElementById('pulsante-filtri');
+  if (pf) {
+    pf.classList.toggle('attivo', pillole.length > 0);
+    pf.querySelector('.testo-filtri').textContent = pillole.length ? `Filtri (${pillole.length})` : 'Filtri';
+  }
+
+  const riga = document.getElementById('pillole');
+  const filtrato = pillole.length > 0 || v.testo.trim() !== '';
+  riga.replaceChildren(
+    ...pillole.map((c) => el('button', {
+      class: 'input-chip', type: 'button', title: 'Togli il filtro', 'aria-label': `Togli il filtro ${c.testo}`,
+      onclick: () => { delete v.filtri[c.id]; disegnaRisultati(); },
+    }, el('span', {}, c.testo), icona('close'))),
+    filtrato ? el('span', { class: 'conteggio body-medium testo-variante' }, plurale(elenco.length, 'trovata', 'trovate')) : null,
+  );
+  riga.hidden = !filtrato;
+
+  if (!elenco.length) {
+    box.replaceChildren(el('div', { class: 'vuoto' },
+      icona('search_off', { class: 'icona grande' }),
+      el('p', { class: 'title-medium' }, 'Nessuna carta trovata'),
+      el('button', { class: 'text-button', type: 'button', onclick: azzeraTutto }, 'Azzera ricerca e filtri')));
+    return;
+  }
+
+  box.replaceChildren(v.layout === 'elenco' ? tabella(elenco) : el('ul', { class: 'griglia', 'aria-label': 'Carte della collezione' },
+    elenco.map((p) => el('li', {}, tessera(p)))));
+
   osservatore?.disconnect();
   osservatore = new IntersectionObserver((voci) => {
-    for (const v of voci) {
-      if (!v.isIntersecting) continue;
-      osservatore.unobserve(v.target);
-      caricaImmagine(v.target);
+    for (const x of voci) {
+      if (!x.isIntersecting) continue;
+      osservatore.unobserve(x.target);
+      caricaImmagine(x.target);
     }
   }, { rootMargin: '400px' });
-  for (const img of griglia.querySelectorAll('img[data-chiave]')) osservatore.observe(img);
+  for (const img of box.querySelectorAll('img[data-chiave]')) osservatore.observe(img);
+}
 
-  disegnaDettaglio();
+function azzeraTutto() {
+  stato.vista.testo = '';
+  stato.vista.filtri = {};
+  const campo = app.querySelector('.campo-ricerca');
+  if (campo) { campo.value = ''; campo.dispatchEvent(new Event('input')); }
+  disegnaRisultati();
 }
 
 function tessera(p) {
   return el('button', {
-    class: 'tessera', type: 'button', dataset: { chiave: p.key },
+    class: 'tessera voce-collezione', type: 'button', dataset: { chiave: p.key },
     'aria-label': `${p.name}, ${rigaCodice(p)}${p.quantity > 1 ? `, ${p.quantity} copie` : ''}`,
-    'aria-pressed': String(stato.selezione === p.key),
+    'aria-current': String(stato.selezione === p.key),
     onclick: () => seleziona(p.key),
   },
   el('div', { class: 'immagine-carta' },
@@ -299,6 +471,49 @@ function tessera(p) {
   el('span', { class: 'codice-carta label-small' }, rigaCodice(p)));
 }
 
+const COLONNE = [
+  { id: null, titolo: '', classe: 'col-immagine' },
+  { id: 'nome', titolo: 'Nome', classe: 'col-nome' },
+  { id: 'codice', titolo: 'Codice', classe: 'col-codice' },
+  { id: 'rarita', titolo: 'Rarità', classe: 'col-rarita' },
+  { id: null, titolo: 'Ed.', classe: 'col-edizione' },
+  { id: 'quantita', titolo: 'Q.tà', classe: 'col-quantita' },
+];
+
+function tabella(elenco) {
+  const v = stato.vista;
+  const intestazione = el('tr', {}, COLONNE.map((c) => {
+    if (!c.id) return el('th', { class: c.classe, scope: 'col' }, c.titolo);
+    const attivo = v.ordine === c.id;
+    // Quantità e Data partono dal valore più alto: la direzione vera è discendente XOR inverso.
+    const giu = Boolean(ORDINAMENTI.find((o) => o.id === c.id)?.discendente) !== v.inverso;
+    return el('th', { class: c.classe, scope: 'col', 'aria-sort': attivo ? (giu ? 'descending' : 'ascending') : 'none' },
+      el('button', { type: 'button', class: 'ordina-colonna', onclick: () => impostaOrdine(c.id) },
+        c.titolo, icona(attivo ? (giu ? 'arrow_downward' : 'arrow_upward') : 'unfold_more')));
+  }));
+
+  const righe = elenco.map((p) => {
+    const tr = el('tr', {
+      class: 'voce-collezione', tabindex: '0', dataset: { chiave: p.key },
+      'aria-current': String(stato.selezione === p.key),
+      onclick: () => seleziona(p.key),
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); seleziona(p.key); } },
+    },
+    el('td', { class: 'col-immagine' }, el('div', { class: 'immagine-carta mini' }, el('img', { alt: '', dataset: { chiave: p.key }, decoding: 'async' }))),
+    el('td', { class: 'col-nome' },
+      el('span', { class: 'nome-riga' }, p.name),
+      el('span', { class: 'sotto-nome label-small mono testo-variante' }, rigaCodice(p))),
+    el('td', { class: 'col-codice mono' }, p.code),
+    el('td', { class: 'col-rarita' }, p.rarity),
+    el('td', { class: 'col-edizione' + (p.edition ? '' : ' testo-variante') }, edizioneBreve(p.edition)),
+    el('td', { class: 'col-quantita' }, String(p.quantity)));
+    return tr;
+  });
+
+  return el('table', { class: 'tabella', 'aria-label': 'Carte della collezione' },
+    el('thead', {}, intestazione), el('tbody', {}, righe));
+}
+
 async function caricaImmagine(img) {
   const p = stato.archivio.perChiave.get(img.dataset.chiave);
   const url = p ? await stato.archivio.immagine(p) : null;
@@ -306,10 +521,14 @@ async function caricaImmagine(img) {
   else img.closest('.immagine-carta')?.classList.add('mancante');
 }
 
+function segnaSelezione() {
+  for (const n of app.querySelectorAll('.voce-collezione')) n.setAttribute('aria-current', String(n.dataset.chiave === stato.selezione));
+}
+
 function seleziona(chiave) {
   const prima = stato.selezione;
   stato.selezione = chiave;
-  for (const b of app.querySelectorAll('.tessera')) b.setAttribute('aria-pressed', String(b.dataset.chiave === chiave));
+  segnaSelezione();
   if (!espansa() && !prima) history.pushState({ scheda: chiave }, '');
   disegnaDettaglio();
 }
@@ -317,20 +536,20 @@ function seleziona(chiave) {
 function chiudiDettaglio() {
   if (!espansa() && history.state?.scheda) { history.back(); return; }
   stato.selezione = null;
-  for (const b of app.querySelectorAll('.tessera')) b.setAttribute('aria-pressed', 'false');
+  segnaSelezione();
   disegnaDettaglio();
 }
 
 addEventListener('popstate', () => {
   if (stato.selezione) {
     stato.selezione = null;
-    for (const b of app.querySelectorAll('.tessera')) b.setAttribute('aria-pressed', 'false');
+    segnaSelezione();
     disegnaDettaglio();
   }
 });
 
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && stato.selezione && !espansa()) chiudiDettaglio();
+  if (e.key === 'Escape' && stato.selezione && !espansa() && !document.querySelector('dialog[open]')) chiudiDettaglio();
 });
 
 function disegnaDettaglio() {
