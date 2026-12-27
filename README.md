@@ -1,13 +1,13 @@
 # DuelDesk Web
 
-Versione web di DuelDesk, **solo consultazione**, per sfogliare la propria collezione Yu-Gi-Oh! da qualsiasi computer (anche Windows).
+Versione web di DuelDesk, **solo consultazione**, per sfogliare la propria collezione Yu-Gi-Oh! da qualsiasi computer (anche Windows) e da telefono.
 
-- Legge l'archivio di DuelDesk dalla cartella di Google Drive sincronizzata sul computer (Google Drive per desktop): schede, immagini, statistiche e storico.
+- Legge l'archivio di DuelDesk da Google Drive, con l'accesso Google (sola lettura) o dalla cartella sincronizzata sul computer: schede e immagini.
 - **Nessun dato passa da un server**: la pagina è statica e i file restano fra il computer e Google Drive. Questo repository contiene solo il codice della pagina, nessun dato della collezione.
-- Funziona su Chrome ed Edge (cartella ricordata) e Firefox (cartella da scegliere a ogni apertura). Da telefono non è supportata.
+- Con l'accesso Google funziona anche da telefono (da provare). Con la cartella: Chrome ed Edge la ricordano, Firefox la chiede a ogni apertura.
 - Design Material 3.
 
-Stato: in preparazione.
+Stato: consultazione della collezione disponibile (ricerca, filtri, ordinamento, scheda). Statistiche e storico non ci sono ancora.
 
 ## Pubblicare una nuova versione
 
